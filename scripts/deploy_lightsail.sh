@@ -43,6 +43,7 @@ rsync -avz -e "ssh $SSH_OPTS" \
     --include='scripts/prod_start_uvicorn.sh' \
     --include='deploy/smarthole.conf' \
     --include='deploy/smarthole.service' \
+    --include='deploy/cloudwatch-agent/***' \
     --include='scripts/' --include='deploy/' \
     --include='src/' --include='smarthole-client/' --include='smarthole-client/dist/' \
     --exclude='*' \
@@ -50,6 +51,22 @@ rsync -avz -e "ssh $SSH_OPTS" \
 
 echo "==> install production .env from .env.prod (renamed on arrival)"
 scp $SSH_OPTS .env.prod "$DEPLOY_USER@$DEPLOY_HOST:$REMOTE_DIR/.env"
+
+# CloudWatch agent AWS keys (IAM user with CloudWatchAgentServerPolicy).
+# From the environment so they never touch the repo: in GitHub Actions these
+# come from the CW_AGENT_AWS_* secrets; locally, export them before running.
+# Unset -> credential provisioning is skipped (agent setup below still runs).
+if [ -n "${CW_AGENT_AWS_ACCESS_KEY_ID:-}" ] && [ -n "${CW_AGENT_AWS_SECRET_ACCESS_KEY:-}" ]; then
+    echo "==> stage CloudWatch agent AWS credentials for the remote"
+    CW_CREDS="$(mktemp)"
+    printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\nregion = eu-west-1\n' \
+        "$CW_AGENT_AWS_ACCESS_KEY_ID" "$CW_AGENT_AWS_SECRET_ACCESS_KEY" > "$CW_CREDS"
+    chmod 600 "$CW_CREDS"
+    scp $SSH_OPTS "$CW_CREDS" "$DEPLOY_USER@$DEPLOY_HOST:$REMOTE_DIR/.cw-aws-credentials"
+    rm -f "$CW_CREDS"
+else
+    echo "==> CW_AGENT_AWS_* unset: skipping agent credential provisioning"
+fi
 
 echo "==> remote: install deps, nginx, service, healthchecks"
 ssh -T $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'EOF'
@@ -112,6 +129,36 @@ sudo systemctl status smarthole --no-pager
 curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-connrefused \
     --connect-timeout 5 --max-time 10 http://127.0.0.1:8003/api/config
 sudo systemctl is-active --quiet smarthole
+
+# CloudWatch agent with Prometheus scraping (idempotent: install once,
+# re-fetch config only when it changed). Lightsail has no IAM instance
+# profile, so the agent runs -m onPremise on a provisioned IAM-user key.
+if [ -f .cw-aws-credentials ]; then
+    sudo install -d -m 0700 -o root -g root /root/.aws
+    sudo install -m 0600 -o root -g root .cw-aws-credentials /root/.aws/credentials
+    rm -f .cw-aws-credentials
+fi
+if ! rpm -q amazon-cloudwatch-agent >/dev/null 2>&1; then
+    sudo yum install -y amazon-cloudwatch-agent
+fi
+AGENT_BIN=/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+AGENT_ETC=/opt/aws/amazon-cloudwatch-agent/etc
+sudo install -m 0644 deploy/cloudwatch-agent/prometheus.yaml /tmp/cwagent-prometheus.yaml
+sudo install -m 0644 deploy/cloudwatch-agent/config.json /tmp/cwagent-config.json
+if sudo test -f "$AGENT_ETC/config.json" \
+    && sudo cmp -s /tmp/cwagent-config.json "$AGENT_ETC/config.json" \
+    && sudo cmp -s /tmp/cwagent-prometheus.yaml "$AGENT_ETC/prometheus.yaml" \
+    && sudo "$AGENT_BIN" -m onPremise -a status >/dev/null 2>&1; then
+    echo "CloudWatch agent already configured and running"
+else
+    sudo cp /tmp/cwagent-config.json "$AGENT_ETC/config.json"
+    sudo cp /tmp/cwagent-prometheus.yaml "$AGENT_ETC/prometheus.yaml"
+    sudo "$AGENT_BIN" -a fetch-config -m onPremise -s -c "file:$AGENT_ETC/config.json"
+fi
+rm -f /tmp/cwagent-config.json /tmp/cwagent-prometheus.yaml
+# The scrape target must answer before the agent is useful.
+curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/metrics >/dev/null
+echo "CloudWatch agent configured; /metrics scrape target reachable"
 
 # Shared box: prove Grimoire survived the nginx reload + deploy.
 curl --fail --silent --show-error --max-time 10 \

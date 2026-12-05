@@ -52,6 +52,7 @@ from .auth import (
     verify_google_token,
     verify_password,
 )
+from .metrics import CARDS_CREATED, CARDS_UPDATED
 from .models import Card, CardState, Deck, Feedback, Media, Review, Session, User
 from .models import ensure_card_number as _ensure_card_number
 from .models import next_card_number as _next_card_number
@@ -335,6 +336,32 @@ def _refresh_imported_state(user: User, card: Card, icard) -> None:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="smarthole", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def observe_http_metrics(request, call_next):
+        import time
+
+        from .metrics import observe_request
+
+        start = time.perf_counter()
+        response = await call_next(request)
+        if request.url.path != "/metrics":
+            observe_request(
+                request, response.status_code, time.perf_counter() - start
+            )
+        return response
+
+    @app.get("/metrics")
+    def metrics():
+        """Prometheus exposition for the CloudWatch agent scraper.
+
+        No auth: nginx only proxies this path from loopback (see
+        deploy/smarthole.conf), so it is not reachable from the internet.
+        """
+        from .metrics import render_metrics
+
+        body, content_type = render_metrics()
+        return Response(content=body, media_type=content_type)
 
     @app.middleware("http")
     async def ensure_mongo_connection(request, call_next):
@@ -819,6 +846,7 @@ def create_app() -> FastAPI:
         # Best-effort: a missing key or API failure just leaves the card
         # unembedded until the backfill script runs.
         embeddings.refresh_card_embedding(card)
+        CARDS_CREATED.labels(via="web").inc()
         CardState(
             user=user,
             card=card,
@@ -847,6 +875,7 @@ def create_app() -> FastAPI:
         )
         card.reload()
         embeddings.refresh_card_embedding(card)
+        CARDS_UPDATED.labels(via="web").inc()
         return {
             "card_id": str(card.id),
             "deck_id": str(card.deck.id),

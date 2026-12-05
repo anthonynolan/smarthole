@@ -22,7 +22,7 @@ connectors / Apps, MCP Inspector, Claude Code, Cursor, …). Pattern mirrors
 | `find_similar_cards(text?/card_id?, deck_id?, limit?)` | embedding similarity search over existing cards | `cards:read` |
 | `propose_cards(deck_id, cards)` | propose cards (final, draft, or partial), renders checkbox widget (no writes) | `cards:write` |
 | `create_cards(deck_id, cards)` | create the widget's ticked boxes (FSRS-new, flagged MCP-created) | `cards:write` |
-| `create_card(deck_id, front, back)` | legacy direct create (no widget); prefer `propose_cards` | `cards:write` |
+| `update_card(card_id, front, back)` | update one existing card (mirrors `PUT /api/cards/{card_id}`) | `cards:write` |
 
 Card creation mirrors the grimoire workout flow: `propose_cards` renders
 the selectable widget (checkboxes + select-all) at its call position and
@@ -83,8 +83,8 @@ tokens only when it is missing/unset on the signing side.
 - `uv run --group test pytest tests/test_mcp_cards.py` — 401 without a
   Bearer, tool registry, and a full authenticated
   `initialize → tools/list → tools/call` round-trip over Streamable HTTP
-  (SSE): list decks, create a card, scope gating (`cards:read` alone
-  cannot create), validation errors, OAuth metadata + login page.
+  (SSE): list decks, propose/create cards, update a card, scope gating
+  (`cards:read` alone cannot write), validation errors, OAuth metadata + login page.
 - Manual: point MCP Inspector at `http://127.0.0.1:8123/mcp/` with
   Transport Type "Streamable HTTP" and a Google ID token (from a signed-in
   browser session) as the Bearer.

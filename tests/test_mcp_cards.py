@@ -106,10 +106,11 @@ def test_mcp_tools_registered():
         "list_decks",
         "list_cards",
         "find_similar_cards",
-        "create_card",
         "propose_cards",
         "create_cards",
+        "update_card",
     } <= names
+    assert "create_card" not in names
 
 
 def test_mcp_instructions_require_propose_for_drafts():
@@ -131,18 +132,19 @@ def test_mcp_list_cards_roundtrip(client):
             "id": 20,
             "method": "tools/call",
             "params": {
-                "name": "create_card",
+                "name": "create_cards",
                 "arguments": {
                     "deck_id": str(deck.id),
-                    "front": "photosynthesis",
-                    "back": "plant process",
+                    "cards": [
+                        {"front": "photosynthesis", "back": "plant process"}
+                    ],
                 },
             },
         },
         token,
         session,
     )
-    card_id = created_body["result"]["structuredContent"]["card_id"]
+    card_id = created_body["result"]["structuredContent"]["created_card_ids"][0]
 
     listed, _ = _mcp_rpc(
         client,
@@ -316,7 +318,7 @@ def test_mcp_propose_widget_contract():
 
 
 def test_mcp_create_flags_card_for_browse_filter(client):
-    """Direct MCP creates are flagged so Browse's MCP checkbox finds them."""
+    """MCP-created cards are flagged so Browse's MCP checkbox finds them."""
     user = User.objects(email=USER_EMAIL).first()
     deck = Deck(owner=user, name="Flag Deck").save()
     token = _bearer()
@@ -329,18 +331,17 @@ def test_mcp_create_flags_card_for_browse_filter(client):
             "id": 12,
             "method": "tools/call",
             "params": {
-                "name": "create_card",
+                "name": "create_cards",
                 "arguments": {
                     "deck_id": str(deck.id),
-                    "front": "flag me",
-                    "back": "flag back",
+                    "cards": [{"front": "flag me", "back": "flag back"}],
                 },
             },
         },
         token,
         session,
     )
-    card_id = created_body["result"]["structuredContent"]["card_id"]
+    card_id = created_body["result"]["structuredContent"]["created_card_ids"][0]
     assert Card.objects(id=card_id).first().created_via_mcp is True
 
 
@@ -354,7 +355,8 @@ def test_mcp_list_and_create_roundtrip(client):
         client, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token, session
     )
     names = [t["name"] for t in listed["result"]["tools"]]
-    assert "list_decks" in names and "create_card" in names
+    assert "list_decks" in names and "create_cards" in names
+    assert "update_card" in names and "create_card" not in names
 
     decks_body, _ = _mcp_rpc(
         client,
@@ -377,18 +379,17 @@ def test_mcp_list_and_create_roundtrip(client):
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "create_card",
+                "name": "create_cards",
                 "arguments": {
                     "deck_id": str(deck.id),
-                    "front": "MCP front",
-                    "back": "MCP back",
+                    "cards": [{"front": "MCP front", "back": "MCP back"}],
                 },
             },
         },
         token,
         session,
     )
-    card_id = created_body["result"]["structuredContent"]["card_id"]
+    card_id = created_body["result"]["structuredContent"]["created_card_ids"][0]
     card = Card.objects(id=card_id).first()
     assert card is not None
     assert "MCP front" in card.front_html
@@ -408,11 +409,10 @@ def test_mcp_create_requires_write_scope(client):
             "id": 5,
             "method": "tools/call",
             "params": {
-                "name": "create_card",
+                "name": "create_cards",
                 "arguments": {
                     "deck_id": str(deck.id),
-                    "front": "x",
-                    "back": "y",
+                    "cards": [{"front": "x", "back": "y"}],
                 },
             },
         },
@@ -433,11 +433,10 @@ def test_mcp_create_rejects_empty_and_unknown_deck(client):
             "id": 6,
             "method": "tools/call",
             "params": {
-                "name": "create_card",
+                "name": "create_cards",
                 "arguments": {
                     "deck_id": "000000000000000000000000",
-                    "front": "  ",
-                    "back": "y",
+                    "cards": [{"front": "  ", "back": "y"}],
                 },
             },
         },
@@ -445,6 +444,137 @@ def test_mcp_create_rejects_empty_and_unknown_deck(client):
         session,
     )
     assert "non-empty" in str(empty) or "Deck not found" in str(empty)
+
+
+def test_mcp_update_card_roundtrip(client):
+    user = User.objects(email=USER_EMAIL).first()
+    deck = Deck(owner=user, name="Update Deck").save()
+    token = _bearer()
+    session = _init_session(client, token)
+
+    created, _ = _mcp_rpc(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "create_cards",
+                "arguments": {
+                    "deck_id": str(deck.id),
+                    "cards": [{"front": "old front", "back": "old back"}],
+                },
+            },
+        },
+        token,
+        session,
+    )
+    card_id = created["result"]["structuredContent"]["created_card_ids"][0]
+
+    updated, _ = _mcp_rpc(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {
+                "name": "update_card",
+                "arguments": {
+                    "card_id": card_id,
+                    "front": "new front",
+                    "back": "new back",
+                },
+            },
+        },
+        token,
+        session,
+    )
+    content = updated["result"]["structuredContent"]
+    assert content["card_id"] == card_id
+    assert content["deck_id"] == str(deck.id)
+    card = Card.objects(id=card_id).first()
+    assert "new front" in card.front_html
+    assert "new back" in card.back_html
+
+
+def test_mcp_update_card_validates_and_scopes(client):
+    user = User.objects(email=USER_EMAIL).first()
+    deck = Deck(owner=user, name="Update Validation").save()
+    token = _bearer()
+    session = _init_session(client, token)
+
+    created, _ = _mcp_rpc(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 32,
+            "method": "tools/call",
+            "params": {
+                "name": "create_cards",
+                "arguments": {
+                    "deck_id": str(deck.id),
+                    "cards": [{"front": "keep", "back": "keep"}],
+                },
+            },
+        },
+        token,
+        session,
+    )
+    card_id = created["result"]["structuredContent"]["created_card_ids"][0]
+
+    missing, _ = _mcp_rpc(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 33,
+            "method": "tools/call",
+            "params": {
+                "name": "update_card",
+                "arguments": {
+                    "card_id": "000000000000000000000000",
+                    "front": "x",
+                    "back": "y",
+                },
+            },
+        },
+        token,
+        session,
+    )
+    assert "Card not found" in str(missing)
+
+    empty, _ = _mcp_rpc(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 34,
+            "method": "tools/call",
+            "params": {
+                "name": "update_card",
+                "arguments": {"card_id": card_id, "front": "  ", "back": "y"},
+            },
+        },
+        token,
+        session,
+    )
+    assert "non-empty" in str(empty)
+
+    read_token = _bearer(scopes=["cards:read"])
+    read_session = _init_session(client, read_token)
+    scoped, _ = _mcp_rpc(
+        client,
+        {
+            "jsonrpc": "2.0",
+            "id": 35,
+            "method": "tools/call",
+            "params": {
+                "name": "update_card",
+                "arguments": {"card_id": card_id, "front": "x", "back": "y"},
+            },
+        },
+        read_token,
+        read_session,
+    )
+    assert "Insufficient scope" in str(scoped)
 
 
 def test_mcp_oauth_metadata_and_login_page(client):

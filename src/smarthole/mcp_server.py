@@ -12,6 +12,7 @@ a fresh instance per lifespan while tests share the module-level :data:`mcp`.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 from typing import TypedDict
@@ -32,13 +33,14 @@ from .mcp_auth import (
     SmartholeTokenVerifier,
 )
 from .mcp_card_widget import WIDGET_MIME, WIDGET_URI, get_card_widget_html
+from .metrics import CARDS_CREATED, CARDS_UPDATED, MCP_TOOL_CALLS
 from .models import Card, CardState, Deck, User, next_card_number
 
 __all__ = ["mcp", "create_mcp_server", "MCP_SCOPES"]
 
 
-class CreateCardResult(TypedDict):
-    """Structured result for create_card: ids of the new card and its deck."""
+class UpdateCardResult(TypedDict):
+    """Structured result for update_card: ids of the updated card and its deck."""
 
     card_id: str
     deck_id: str
@@ -81,8 +83,10 @@ workflow without exception:
    card additions as text alone; propose_cards is required because it renders
    the selectable card UI (checkboxes + select-all). The widget calls
    create_cards with only the ticked boxes, so cards are never created in
-   the background. Never call create_card(s) directly to bypass the checkbox
+   the background. Never call create_cards directly to bypass the checkbox
    verification.
+To fix an existing card, use list_cards first to resolve its card_id, then
+call update_card with the full corrected front and back.
 Keep front/back short plain text or simple HTML; do not invent deck ids."""
 
 
@@ -116,6 +120,22 @@ def _require_auth(*required_scopes: str) -> str:
     return token.subject
 
 
+def _counted(func):
+    """Wrap an MCP tool so calls are counted by tool name and outcome."""
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            result = func(*args, **kwargs)
+        except Exception:
+            MCP_TOOL_CALLS.labels(tool=func.__name__, status="error").inc()
+            raise
+        MCP_TOOL_CALLS.labels(tool=func.__name__, status="ok").inc()
+        return result
+
+    return wrapper
+
+
 def _call_service(label: str, func, *args, **kwargs):
     try:
         return func(*args, **kwargs)
@@ -138,7 +158,7 @@ def _get_user(email: str) -> User:
 def list_decks() -> list[dict]:
     """List the caller's decks with card counts.
 
-    Call this first to resolve the deck_id for create_card.
+    Call this first to resolve the deck_id for propose_cards/create_cards.
     """
     user_email = _require_auth(CARDS_READ_SCOPE)
     logger.info("MCP list_decks called")
@@ -300,6 +320,7 @@ def _persist_card(user, deck, front: str, back: str) -> Card:
         new_position=new_position,
         created_via_mcp=True,
     ).save()
+    CARDS_CREATED.labels(via="mcp").inc()
     CardState(
         user=user,
         card=card,
@@ -319,29 +340,41 @@ def _resolve_deck(user, deck_id: str) -> Deck:
     return deck
 
 
-def create_card(deck_id: str, front: str, back: str) -> CreateCardResult:
-    """Create one Anki card in the caller's deck (direct write, no widget).
+def update_card(card_id: str, front: str, back: str) -> UpdateCardResult:
+    """Update the front/back of one of the caller's existing cards.
 
-    Prefer propose_cards so the user verifies with checkboxes; this stays
-    for backwards compatibility and still flags the card as MCP-created.
+    Mirrors ``PUT /api/cards/{card_id}``: both sides are required and the
+    card must belong to the caller and not be deleted. Use list_cards
+    first to resolve the card_id.
 
     Args:
-        deck_id: Deck id from list_decks (required).
-        front: Card front (required, non-empty; plain text or simple HTML).
-        back: Card back (required, non-empty; plain text or simple HTML).
+        card_id: Card id from list_cards (required).
+        front: New card front (required, non-empty; plain text or simple HTML).
+        back: New card back (required, non-empty; plain text or simple HTML).
     """
     user_email = _require_auth(CARDS_WRITE_SCOPE)
-    logger.info("MCP create_card called")
+    logger.info("MCP update_card called")
 
-    def _create(email: str) -> dict:
+    def _update(email: str) -> dict:
         if not (front or "").strip() or not (back or "").strip():
             raise ToolError("front and back must be non-empty")
         user = _get_user(email)
-        deck = _resolve_deck(user, deck_id)
-        card = _persist_card(user, deck, front, back)
-        return {"card_id": str(card.id), "deck_id": str(deck.id)}
+        try:
+            card = Card.objects(id=card_id).first()
+        except Exception:
+            card = None
+        if card is None or card.deck.owner.id != user.id or card.deleted:
+            raise ToolError("Card not found")
+        card.update(
+            set__front_html=apkg_import.render_plain_text(front),
+            set__back_html=apkg_import.render_plain_text(back),
+        )
+        card.reload()
+        embeddings.refresh_card_embedding(card)
+        CARDS_UPDATED.labels(via="mcp").inc()
+        return {"card_id": str(card.id), "deck_id": str(card.deck.id)}
 
-    return _call_service("create_card", _create, user_email)
+    return _call_service("update_card", _update, user_email)
 
 
 def propose_cards(deck_id: str, cards: list[dict]) -> CardProposalResult:
@@ -430,9 +463,9 @@ _MCP_TOOLS = (
     list_decks,
     list_cards,
     find_similar_cards,
-    create_card,
     propose_cards,
     create_cards,
+    update_card,
 )
 
 _CARD_WIDGET_META = {
@@ -445,9 +478,9 @@ _CARD_WIDGET_META = {
     "openai/toolInvocation/invoked": "Card suggestions ready",
 }
 _MCP_TOOL_META: dict[str, dict] = {
-    "create_card": {
-        "openai/toolInvocation/invoking": "Adding your Anki card…",
-        "openai/toolInvocation/invoked": "Card added",
+    "update_card": {
+        "openai/toolInvocation/invoking": "Updating your Anki card…",
+        "openai/toolInvocation/invoked": "Card updated",
     },
     "propose_cards": _CARD_WIDGET_META,
     "create_cards": {
@@ -477,9 +510,9 @@ def create_mcp_server() -> FastMCP:
     for func in _MCP_TOOLS:
         meta = _MCP_TOOL_META.get(getattr(func, "__name__", ""))
         if meta:
-            server.tool(meta=meta)(func)
+            server.tool(meta=meta)(_counted(func))
         else:
-            server.tool()(func)
+            server.tool()(_counted(func))
     server.resource(
         WIDGET_URI,
         mime_type=WIDGET_MIME,

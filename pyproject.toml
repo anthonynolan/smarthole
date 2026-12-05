@@ -24,6 +24,7 @@ dependencies = [
     "openai>=1.99,<2",
     # Pinned below 25: newer wheels need glibc 2.36+ (this host is 2.31).
     "anki>=24.11,<25",
+    "prometheus-client>=0.26.0",
 ]
 
 [project.scripts]

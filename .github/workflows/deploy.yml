@@ -5,6 +5,11 @@
 # Required repository secrets:
 #   LIGHTSAIL_SSH_KEY  - contents of ~/.ssh/LightsailDefaultKey-eu-west-1.pem
 #   PROD_ENV_FILE      - contents of .env.prod (production env for the server)
+# Optional repository secrets (CloudWatch agent publishing; deploy skips
+# credential provisioning while these are unset):
+#   CW_AGENT_AWS_ACCESS_KEY_ID / CW_AGENT_AWS_SECRET_ACCESS_KEY
+#                    - IAM user with CloudWatchAgentServerPolicy ("Application
+#                      running outside AWS" key type)
 # The script's own gates (uv lock check, pytest, frontend build) still run,
 # now inside this job instead of on a laptop.
 
@@ -56,4 +61,7 @@ jobs:
           ssh-keyscan -H "$DEPLOY_HOST" >> "$HOME/.ssh/known_hosts"
 
       - name: Deploy via scripts/deploy_lightsail.sh
+        env:
+          CW_AGENT_AWS_ACCESS_KEY_ID: ${{ secrets.CW_AGENT_AWS_ACCESS_KEY_ID }}
+          CW_AGENT_AWS_SECRET_ACCESS_KEY: ${{ secrets.CW_AGENT_AWS_SECRET_ACCESS_KEY }}
         run: bash scripts/deploy_lightsail.sh
