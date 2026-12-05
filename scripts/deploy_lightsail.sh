@@ -143,8 +143,11 @@ if ! rpm -q amazon-cloudwatch-agent >/dev/null 2>&1; then
 fi
 AGENT_BIN=/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
 AGENT_ETC=/opt/aws/amazon-cloudwatch-agent/etc
-sudo install -m 0644 deploy/cloudwatch-agent/prometheus.yaml /tmp/cwagent-prometheus.yaml
-sudo install -m 0644 deploy/cloudwatch-agent/config.json /tmp/cwagent-config.json
+# Temp files stay owned by ec2-user so the trailing rm needs no sudo;
+# the leading sudo rm clears root-owned leftovers from earlier deploys.
+sudo rm -f /tmp/cwagent-config.json /tmp/cwagent-prometheus.yaml
+install -m 0644 deploy/cloudwatch-agent/prometheus.yaml /tmp/cwagent-prometheus.yaml
+install -m 0644 deploy/cloudwatch-agent/config.json /tmp/cwagent-config.json
 if sudo test -f "$AGENT_ETC/config.json" \
     && sudo cmp -s /tmp/cwagent-config.json "$AGENT_ETC/config.json" \
     && sudo cmp -s /tmp/cwagent-prometheus.yaml "$AGENT_ETC/prometheus.yaml" \
