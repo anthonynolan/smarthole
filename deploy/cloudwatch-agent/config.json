@@ -1,0 +1,14 @@
+{
+  "_comment": "CloudWatch agent config for smarthole on Lightsail. Install with: sudo /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m onPremise -s -c file:<path-to-this-file>. Lightsail has no IAM instance profile, so the box needs an IAM user credential (CloudWatchAgentServerPolicy) at /root/.aws/credentials. Region eu-west-1 matches the Lightsail instance.",
+  "agent": {
+    "metrics_collection_interval": 60,
+    "region": "eu-west-1"
+  },
+  "opentelemetry": {
+    "collect": {
+      "prometheus": {
+        "config_path": "/opt/aws/amazon-cloudwatch-agent/etc/prometheus.yaml"
+      }
+    }
+  }
+}
