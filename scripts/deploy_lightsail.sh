@@ -148,10 +148,11 @@ AGENT_ETC=/opt/aws/amazon-cloudwatch-agent/etc
 sudo rm -f /tmp/cwagent-config.json /tmp/cwagent-prometheus.yaml
 install -m 0644 deploy/cloudwatch-agent/prometheus.yaml /tmp/cwagent-prometheus.yaml
 install -m 0644 deploy/cloudwatch-agent/config.json /tmp/cwagent-config.json
+# NB: `ctl -a status` exits 0 even when stopped, so grep the payload.
 if sudo test -f "$AGENT_ETC/config.json" \
     && sudo cmp -s /tmp/cwagent-config.json "$AGENT_ETC/config.json" \
     && sudo cmp -s /tmp/cwagent-prometheus.yaml "$AGENT_ETC/prometheus.yaml" \
-    && sudo "$AGENT_BIN" -m onPremise -a status >/dev/null 2>&1; then
+    && sudo "$AGENT_BIN" -m onPremise -a status 2>/dev/null | grep -q '"status": "running"'; then
     echo "CloudWatch agent already configured and running"
 else
     sudo cp /tmp/cwagent-config.json "$AGENT_ETC/config.json"
