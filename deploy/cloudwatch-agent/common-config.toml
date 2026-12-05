@@ -1,0 +1,42 @@
+# CloudWatch agent shared config for smarthole on Lightsail.
+#
+# Install on the Lightsail box at:
+#   /opt/aws/amazon-cloudwatch-agent/etc/common-config.toml
+# (managed by scripts/deploy_lightsail.sh; do not edit on the box).
+#
+# The only active section below is [credentials]: Lightsail has no IAM
+# instance profile, and the agent's onPremise default profile
+# ("AmazonCloudWatchAgent") does not exist on this box, so without this
+# pointer fetch-config fails with "please make sure the credentials and
+# region set correctly on your hosts" even when /root/.aws/credentials
+# is present and valid. The key itself is provisioned by the deploy
+# script from the CW_AGENT_AWS_* environment (GitHub secrets in CI).
+
+# This common-config is used to configure items used for both ssm and cloudwatch access
+
+
+## Configuration for shared credential.
+## Default credential strategy will be used if it is absent here:
+## 	Instance role is used for EC2 case by default.
+##	AmazonCloudWatchAgent profile is used for onPremise case by default.
+[credentials]
+    shared_credential_profile = "default"
+    shared_credential_file = "/root/.aws/credentials"
+
+
+## Configuration for proxy.
+## System-wide environment-variable will be read if it is absent here.
+## i.e. HTTP_PROXY/http_proxy; HTTPS_PROXY/https_proxy; NO_PROXY/no_proxy
+## Note: system-wide environment-variable is not accessible when using ssm run-command.
+## Absent in both here and environment-variable means no proxy will be used.
+# [proxy]
+#    http_proxy = "{http_url}"
+#    https_proxy = "{https_url}"
+#    no_proxy = "{domain}"
+
+# [ssl]
+#    ca_bundle_path = "{ca_bundle_file_path}"
+
+#
+# [imds]
+#    imds_retries = 1

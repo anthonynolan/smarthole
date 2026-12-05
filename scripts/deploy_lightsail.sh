@@ -136,6 +136,8 @@ sudo systemctl is-active --quiet smarthole
 if [ -f .cw-aws-credentials ]; then
     sudo install -d -m 0700 -o root -g root /root/.aws
     sudo install -m 0600 -o root -g root .cw-aws-credentials /root/.aws/credentials
+    printf '[default]\nregion = eu-west-1\n' | sudo tee /root/.aws/config >/dev/null
+    sudo chmod 600 /root/.aws/config
     rm -f .cw-aws-credentials
 fi
 if ! rpm -q amazon-cloudwatch-agent >/dev/null 2>&1; then
@@ -145,21 +147,30 @@ AGENT_BIN=/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
 AGENT_ETC=/opt/aws/amazon-cloudwatch-agent/etc
 # Temp files stay owned by ec2-user so the trailing rm needs no sudo;
 # the leading sudo rm clears root-owned leftovers from earlier deploys.
-sudo rm -f /tmp/cwagent-config.json /tmp/cwagent-prometheus.yaml
-install -m 0644 deploy/cloudwatch-agent/prometheus.yaml /tmp/cwagent-prometheus.yaml
+sudo rm -f /tmp/cwagent-config.json /tmp/cwagent-prometheus.yaml /tmp/cwagent-common-config.toml
 install -m 0644 deploy/cloudwatch-agent/config.json /tmp/cwagent-config.json
+install -m 0644 deploy/cloudwatch-agent/prometheus.yaml /tmp/cwagent-prometheus.yaml
+install -m 0644 deploy/cloudwatch-agent/common-config.toml /tmp/cwagent-common-config.toml
 # NB: `ctl -a status` exits 0 even when stopped, so grep the payload.
-if sudo test -f "$AGENT_ETC/config.json" \
-    && sudo cmp -s /tmp/cwagent-config.json "$AGENT_ETC/config.json" \
+# sudo -H: the agent's credential chain follows $HOME, and plain sudo
+# preserves ec2-user's, hiding /root/.aws from it.
+# The service (re)translates from the default amazon-cloudwatch-agent.json
+# path, so fetch from there: fetching from any other path leaves a
+# configured-but-unstartable agent behind.
+if sudo test -f "$AGENT_ETC/amazon-cloudwatch-agent.json" \
+    && sudo cmp -s /tmp/cwagent-config.json "$AGENT_ETC/amazon-cloudwatch-agent.json" \
     && sudo cmp -s /tmp/cwagent-prometheus.yaml "$AGENT_ETC/prometheus.yaml" \
-    && sudo "$AGENT_BIN" -m onPremise -a status 2>/dev/null | grep -q '"status": "running"'; then
+    && sudo cmp -s /tmp/cwagent-common-config.toml "$AGENT_ETC/common-config.toml" \
+    && sudo -H "$AGENT_BIN" -m onPremise -a status 2>/dev/null | grep -q '"status": "running"'; then
     echo "CloudWatch agent already configured and running"
 else
-    sudo cp /tmp/cwagent-config.json "$AGENT_ETC/config.json"
+    sudo cp /tmp/cwagent-config.json "$AGENT_ETC/amazon-cloudwatch-agent.json"
     sudo cp /tmp/cwagent-prometheus.yaml "$AGENT_ETC/prometheus.yaml"
-    sudo "$AGENT_BIN" -a fetch-config -m onPremise -s -c "file:$AGENT_ETC/config.json"
+    sudo cp /tmp/cwagent-common-config.toml "$AGENT_ETC/common-config.toml"
+    sudo rm -f "$AGENT_ETC/config.json"
+    sudo -H "$AGENT_BIN" -a fetch-config -m onPremise -s -c "file:$AGENT_ETC/amazon-cloudwatch-agent.json"
 fi
-rm -f /tmp/cwagent-config.json /tmp/cwagent-prometheus.yaml
+rm -f /tmp/cwagent-config.json /tmp/cwagent-prometheus.yaml /tmp/cwagent-common-config.toml
 # The scrape target must answer before the agent is useful.
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/metrics >/dev/null
 echo "CloudWatch agent configured; /metrics scrape target reachable"
