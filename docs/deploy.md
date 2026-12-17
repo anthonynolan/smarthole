@@ -1,4 +1,9 @@
-# Smarthole deployment runbook (Lightsail)
+# Smarthole deployment runbook (Lightsail) — RETIRED
+
+> **Retired 2026-12:** smarthole merged into grimoire. Do not deploy from
+> here. The notes below record the retired standalone server layout (ports,
+> nginx conf, systemd unit) for the cutover; the live migration runbook is
+> `grimoire/grimoire-service/MIGRATION_GUIDE.md`.
 
 ## Architecture
 

@@ -1,4 +1,9 @@
-# smarthole
+# smarthole — RETIRED (merged into grimoire)
+
+> **Retired 2026-12:** smarthole is now part of grimoire (`/smarthole` route,
+> `/smarthole/*` API, merged MCP card tools). This repo is a read-only
+> archive: the standalone server, deploy path, and dev entry points have
+> been removed. Do not deploy from here — deploy grimoire instead.
 
 Personal hosted Anki reviewer. Import `.apkg` exports, review on an FSRS
 spaced-repetition schedule. FastAPI + MongoDB Atlas (same cluster as grimoire,
@@ -49,33 +54,14 @@ separate database) + py-fsrs.
   Tune with `EMBEDDING_MODEL` and `RELATED_MIN_SCORE` (default 0.7).
 - Stats: due/new/learning/reviewed-today counts, today's accuracy, and a
   30-day due forecast. Dates render unambiguously as `12-Nov'26`.
-- Deploy via GitHub Actions on every push to `master` (see
-  [docs/deploy.md](docs/deploy.md)); the local
-  `scripts/deploy_lightsail.sh` remains as a fallback.
+- Lived at `https://smarthole.cathalanddad.com` (see
+  [docs/deploy.md](docs/deploy.md) for the retired server layout).
 
-## Setup
+## Setup (retired — use grimoire)
 
-```bash
-cp .env.example .env   # fill in MONGO_PWD (Atlas password, never commit it)
-./dev_start_uvicorn.sh
-```
-
-Open `http://localhost:8123` in a browser. (Port 8123 avoids clashes
-with your other local apps.)
-
-The UI is React + MUI in `smarthole-client/` (same stack as grimoire's
-client). First build it once:
-
-```bash
-cd smarthole-client && npm install && npm run build
-```
-
-The backend serves `smarthole-client/dist` at `/` (falls back to the legacy
-page if unbuilt). For UI development with hot reload:
-
-```bash
-cd smarthole-client && npm run dev   # proxied /api -> localhost:8123
-```
+Standalone setup is retired. For local smarthole development, run grimoire
+instead (`grimoire/grimoire-service` backend, `grimoire/grimoire-client/vite`
+frontend with the `/smarthole` route).
 
 - Default database is `smarthole_dev`. Production uses `smarthole_prod`
   (`ENV=prod` or `MONGO_DB_NAME=smarthole_prod`).

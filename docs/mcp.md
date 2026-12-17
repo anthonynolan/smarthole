@@ -1,4 +1,10 @@
-# smarthole MCP Server
+# smarthole MCP Server — RETIRED (merged into grimoire)
+
+> **Retired 2026-12:** the card tools now live in grimoire's MCP server
+> (`grimoire-service/app/mcp_server.py`, `cards:read`/`cards:write`
+> scopes, `smarthole_card_proposal_widget`). Use
+> `https://api.cathalanddad.com/mcp` instead. The notes below describe
+> the retired standalone server and are kept for history.
 
 Exposes deck **read** + card **write** tools from the smarthole FastAPI
 service over MCP Streamable HTTP, for external AI clients (ChatGPT
@@ -7,8 +13,8 @@ connectors / Apps, MCP Inspector, Claude Code, Cursor, …). Pattern mirrors
 `src/smarthole/mcp_server.py`, `mcp_auth.py`, `mcp_oauth_provider.py`,
 `mcp_oauth_models.py`, `mcp_oauth_routes.py`, mounted in `app.py`.
 
-- URL (prod): `https://smarthole.cathalanddad.com/mcp`
-- URL (local): `http://localhost:8123/mcp`
+- URL (prod): `https://api.cathalanddad.com/mcp` (grimoire; retired standalone: `https://smarthole.cathalanddad.com/mcp`)
+- URL (local): grimoire dev server `/mcp` (retired standalone: `http://localhost:8123/mcp`)
 - Discovery: `GET /.well-known/oauth-protected-resource/mcp`
 - Code: `src/smarthole/mcp_server.py`, `mcp_auth.py`,
   `mcp_oauth_provider.py`, `mcp_oauth_models.py`, `mcp_oauth_routes.py`
@@ -71,8 +77,8 @@ when redirected → approve access. The consent screen calls out that
 | `MCP_STATELESS` | `0` | set `1` for multi-worker (no session stickiness) |
 | `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` | — | comma-separated extras for DNS-rebinding protection (prod host is auto-allowed) |
 
-Local dev uses `http://localhost:8123` for all three URLs (see
-`.env.example`). Single uvicorn worker works in stateful mode.
+Grimoire local dev uses its own server URL for all three URLs (see
+grimoire's `.env.example`). Single uvicorn worker works in stateful mode.
 
 `SECRET_KEY` is new: the server `.env` (from `.env.prod`) must define it
 before `/mcp` can mint tokens — Bearer auth falls back to Google ID
@@ -85,9 +91,9 @@ tokens only when it is missing/unset on the signing side.
   `initialize → tools/list → tools/call` round-trip over Streamable HTTP
   (SSE): list decks, propose/create cards, update a card, scope gating
   (`cards:read` alone cannot write), validation errors, OAuth metadata + login page.
-- Manual: point MCP Inspector at `http://127.0.0.1:8123/mcp/` with
-  Transport Type "Streamable HTTP" and a Google ID token (from a signed-in
-  browser session) as the Bearer.
+- Manual: point MCP Inspector at grimoire's `/mcp` URL with
+  Transport Type "Streamable HTTP" and a grimoire MCP access token
+  (see `grimoire-service/app/scripts/mint_mcp_token.py`) as the Bearer.
 
 ## Deploy
 
